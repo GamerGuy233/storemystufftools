@@ -1,3 +1,4 @@
+
 <!DOCTYPE html>
 <html>
 <head>
@@ -11,8 +12,151 @@
 
         <p>your space. your files. your privacy.</p>
 
-        <button>Create folder</button>
+        <hr>
+
+        <h2>my files</h2>
+
+        <button onclick="goBack()">← Back</button>
+
+        <button onclick="createFolder()">+ Create folder</button>
+
+        <button onclick="document.getElementById('fileInput').click()">
+            Import files
+        </button>
+
+        <input
+            type="file"
+            id="fileInput"
+            multiple
+            hidden
+            onchange="importFiles(event)"
+        >
+
+        <p id="currentPath">my files</p>
+
+        <div id="folders"></div>
+
+        <div id="files"></div>
+
     </center>
+
+    <script>
+
+        // Our main folder system
+        let rootFolder = {
+            name: "my files",
+            folders: [],
+            files: []
+        };
+
+        // This keeps track of which folder we're viewing
+        let folderHistory = [rootFolder];
+
+        // Get the folder we're currently inside
+        function currentFolder() {
+            return folderHistory[folderHistory.length - 1];
+        }
+
+        // Create a new folder
+        function createFolder() {
+            let name = prompt("What would you like to call your folder?");
+
+            if (!name || !name.trim()) {
+                return;
+            }
+
+            name = name.trim();
+
+            let exists = currentFolder().folders.some(
+                folder => folder.name.toLowerCase() === name.toLowerCase()
+            );
+
+            if (exists) {
+                alert("A folder with that name already exists!");
+                return;
+            }
+
+            let newFolder = {
+                name: name,
+                folders: [],
+                files: []
+            };
+
+            currentFolder().folders.push(newFolder);
+
+            renderFiles();
+        }
+
+        // Open a folder
+        function openFolder(folder) {
+            folderHistory.push(folder);
+            renderFiles();
+        }
+
+        // Go back to the previous folder
+        function goBack() {
+            if (folderHistory.length > 1) {
+                folderHistory.pop();
+                renderFiles();
+            }
+        }
+
+        // Import files from your device
+        function importFiles(event) {
+            let selectedFiles = Array.from(event.target.files);
+
+            selectedFiles.forEach(file => {
+                currentFolder().files.push(file);
+            });
+
+            event.target.value = "";
+
+            renderFiles();
+        }
+
+        // Display folders and files on the page
+        function renderFiles() {
+            let folderArea = document.getElementById("folders");
+            let fileArea = document.getElementById("files");
+
+            folderArea.innerHTML = "";
+            fileArea.innerHTML = "";
+
+            // Display current location
+            let path = folderHistory.map(folder => folder.name).join(" / ");
+
+            document.getElementById("currentPath").textContent = path;
+
+            // Display folders
+            currentFolder().folders.forEach(folder => {
+                let button = document.createElement("button");
+
+                button.textContent = "📁 " + folder.name;
+
+                button.onclick = function() {
+                    openFolder(folder);
+                };
+
+                folderArea.appendChild(button);
+                folderArea.appendChild(document.createElement("br"));
+                folderArea.appendChild(document.createElement("br"));
+            });
+
+            // Display files
+            currentFolder().files.forEach(file => {
+                let paragraph = document.createElement("p");
+
+                paragraph.textContent = "📄 " + file.name;
+
+                fileArea.appendChild(paragraph);
+            });
+        }
+
+        // Show the starting folder
+        renderFiles();
+
+    </script>
 
 </body>
 </html>
+
