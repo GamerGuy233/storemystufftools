@@ -1,74 +1,251 @@
-
 <!DOCTYPE html>
-<html>
+<html lang="en">
 <head>
+    <meta charset="UTF-8">
     <title>storemystuff.</title>
 </head>
-
 <body>
 
     <center>
         <h1>storemystuff.</h1>
-
-        <p>your space. your files. your privacy.</p>
-
+        <p>your space. your files. your privacy. (saved locally in your browser)</p>
         <hr>
 
-        <h2>my files</h2>
+        <!-- Password Lock Screen -->
+        <div id="lockScreen">
+            <h2 id="lockTitle">unlock your space</h2>
+            <p id="lockSubtitle">Enter your password to access your local files.</p>
 
-        <button onclick="goBack()">← Back</button>
+            <input type="password" id="passwordInput" placeholder="password">
+            <br><br>
 
-        <button onclick="createFolder()">+ Create folder</button>
+            <div id="confirmRow" style="display: none;">
+                <input type="password" id="confirmPasswordInput" placeholder="confirm password">
+                <br><br>
+            </div>
 
-        <button onclick="document.getElementById('fileInput').click()">
-            Import files
-        </button>
+            <button id="unlockBtn" onclick="handleUnlock()">Unlock</button>
+            <button id="createPasswordBtn" onclick="showCreatePasswordMode()">Create password</button>
+            <button id="savePasswordBtn" onclick="handleCreatePassword()" style="display: none;">Save password</button>
+            <button id="cancelCreateBtn" onclick="initLockScreen()" style="display: none;">Cancel</button>
 
-        <input
-            type="file"
-            id="fileInput"
-            multiple
-            hidden
-            onchange="importFiles(event)"
-        >
+            <p id="lockMessage"></p>
+            <p><button onclick="resetPassword()" style="font-size: 12px;">Reset password</button></p>
+        </div>
 
-        <p id="currentPath">my files</p>
+        <!-- Main App -->
+        <div id="appSection" style="display: none;">
+            <p>
+                <button onclick="lockApp()">🔒 Lock</button>
+            </p>
 
-        <div id="folders"></div>
+            <h2>my files</h2>
 
-        <div id="files"></div>
+            <button onclick="goBack()">← Back</button>
+            <button onclick="createFolder()">+ Create folder</button>
+            <button onclick="document.getElementById('fileInput').click()">
+                Import files
+            </button>
 
+            <input
+                type="file"
+                id="fileInput"
+                multiple
+                hidden
+                onchange="importFiles(event)"
+            >
+
+            <p id="currentPath">my files</p>
+
+            <div id="folders"></div>
+            <div id="files"></div>
+        </div>
     </center>
 
     <script>
+        // --- IndexedDB Setup (Local Browser Storage) ---
+        const DB_NAME = "StoreMyStuffDB";
+        const DB_VERSION = 1;
+        let db;
 
-        // Our main folder system
-        let rootFolder = {
-            name: "my files",
-            folders: [],
-            files: []
-        };
+        function openDB() {
+            return new Promise((resolve, reject) => {
+                const req = indexedDB.open(DB_NAME, DB_VERSION);
+                req.onupgradeneeded = (e) => {
+                    const database = e.target.result;
+                    if (!database.objectStoreNames.contains("folders")) {
+                        database.createObjectStore("folders", { keyPath: "id" });
+                    }
+                    if (!database.objectStoreNames.contains("files")) {
+                        database.createObjectStore("files", { keyPath: "id" });
+                    }
+                };
+                req.onsuccess = () => resolve(req.result);
+                req.onerror = () => reject(req.error);
+            });
+        }
 
-        // This keeps track of which folder we're viewing
-        let folderHistory = [rootFolder];
+        function getAllFromStore(storeName) {
+            return new Promise((resolve, reject) => {
+                const tx = db.transaction(storeName, "readonly");
+                const store = tx.objectStore(storeName);
+                const req = store.getAll();
+                req.onsuccess = () => resolve(req.result);
+                req.onerror = () => reject(req.error);
+            });
+        }
 
-        // Get the folder we're currently inside
+        function putInStore(storeName, item) {
+            return new Promise((resolve, reject) => {
+                const tx = db.transaction(storeName, "readwrite");
+                const store = tx.objectStore(storeName);
+                const req = store.put(item);
+                req.onsuccess = () => resolve();
+                req.onerror = () => reject(req.error);
+            });
+        }
+
+        function deleteFromStore(storeName, id) {
+            return new Promise((resolve, reject) => {
+                const tx = db.transaction(storeName, "readwrite");
+                const store = tx.objectStore(storeName);
+                const req = store.delete(id);
+                req.onsuccess = () => resolve();
+                req.onerror = () => reject(req.error);
+            });
+        }
+
+        // --- Password Protection (Stored Locally via SHA-256 Hash) ---
+        async function hashPassword(password) {
+            const encoder = new TextEncoder();
+            const data = encoder.encode(password);
+            const hashBuffer = await crypto.subtle.digest("SHA-256", data);
+            return Array.from(new Uint8Array(hashBuffer))
+                .map(b => b.toString(16).padStart(2, "0"))
+                .join("");
+        }
+
+        function initLockScreen() {
+            const savedHash = localStorage.getItem("sms_password_hash");
+            document.getElementById("passwordInput").value = "";
+            document.getElementById("confirmPasswordInput").value = "";
+            document.getElementById("lockMessage").textContent = "";
+            document.getElementById("confirmRow").style.display = "none";
+            document.getElementById("savePasswordBtn").style.display = "none";
+            document.getElementById("cancelCreateBtn").style.display = "none";
+
+            if (!savedHash) {
+                document.getElementById("lockTitle").textContent = "set a password";
+                document.getElementById("lockSubtitle").textContent =
+                    "Create a password to lock your files on this device.";
+                document.getElementById("unlockBtn").style.display = "none";
+                document.getElementById("createPasswordBtn").style.display = "inline";
+                showCreatePasswordMode();
+            } else {
+                document.getElementById("lockTitle").textContent = "unlock your space";
+                document.getElementById("lockSubtitle").textContent =
+                    "Enter your password to access your local files.";
+                document.getElementById("unlockBtn").style.display = "inline";
+                document.getElementById("createPasswordBtn").style.display = "inline";
+            }
+        }
+
+        function showCreatePasswordMode() {
+            document.getElementById("lockTitle").textContent = "create a password";
+            document.getElementById("lockSubtitle").textContent =
+                "Choose a password for this device.";
+            document.getElementById("passwordInput").value = "";
+            document.getElementById("confirmPasswordInput").value = "";
+            document.getElementById("lockMessage").textContent = "";
+            document.getElementById("confirmRow").style.display = "block";
+            document.getElementById("unlockBtn").style.display = "none";
+            document.getElementById("createPasswordBtn").style.display = "none";
+            document.getElementById("savePasswordBtn").style.display = "inline";
+            document.getElementById("cancelCreateBtn").style.display = "inline";
+        }
+
+        async function handleCreatePassword() {
+            const password = document.getElementById("passwordInput").value;
+            const confirmPassword = document.getElementById("confirmPasswordInput").value;
+            const msg = document.getElementById("lockMessage");
+
+            if (!password) {
+                msg.textContent = "Please enter a password.";
+                return;
+            }
+            if (password !== confirmPassword) {
+                msg.textContent = "Passwords do not match.";
+                return;
+            }
+
+            const newHash = await hashPassword(password);
+            localStorage.setItem("sms_password_hash", newHash);
+            await unlockApp();
+        }
+
+        async function handleUnlock() {
+            const password = document.getElementById("passwordInput").value;
+            const msg = document.getElementById("lockMessage");
+            const savedHash = localStorage.getItem("sms_password_hash");
+
+            if (!password) {
+                msg.textContent = "Please enter your password.";
+                return;
+            }
+            if (!savedHash) {
+                showCreatePasswordMode();
+                msg.textContent = "No password found yet. Create one first.";
+                return;
+            }
+
+            const enteredHash = await hashPassword(password);
+            if (enteredHash === savedHash) {
+                await unlockApp();
+            } else {
+                msg.textContent = "Incorrect password.";
+            }
+        }
+
+        function resetPassword() {
+            if (!confirm("Remove the current password so you can create a new one?")) return;
+            localStorage.removeItem("sms_password_hash");
+            initLockScreen();
+            document.getElementById("lockMessage").textContent = "Password cleared. Create a new one above.";
+        }
+
+        async function unlockApp() {
+            document.getElementById("passwordInput").value = "";
+            document.getElementById("confirmPasswordInput").value = "";
+            document.getElementById("lockMessage").textContent = "";
+            document.getElementById("lockScreen").style.display = "none";
+            document.getElementById("appSection").style.display = "block";
+            await renderFiles();
+        }
+
+        function lockApp() {
+            folderHistory = [{ id: "root", name: "my files" }];
+            document.getElementById("appSection").style.display = "none";
+            document.getElementById("lockScreen").style.display = "block";
+            initLockScreen();
+        }
+
+        // --- Folder & File Navigation ---
+        let folderHistory = [{ id: "root", name: "my files" }];
+
         function currentFolder() {
             return folderHistory[folderHistory.length - 1];
         }
 
-        // Create a new folder
-        function createFolder() {
+        async function createFolder() {
             let name = prompt("What would you like to call your folder?");
-
-            if (!name || !name.trim()) {
-                return;
-            }
-
+            if (!name || !name.trim()) return;
             name = name.trim();
 
-            let exists = currentFolder().folders.some(
-                folder => folder.name.toLowerCase() === name.toLowerCase()
+            const allFolders = await getAllFromStore("folders");
+            const parentId = currentFolder().id;
+
+            const exists = allFolders.some(
+                f => f.parentId === parentId && f.name.toLowerCase() === name.toLowerCase()
             );
 
             if (exists) {
@@ -76,87 +253,120 @@
                 return;
             }
 
-            let newFolder = {
+            await putInStore("folders", {
+                id: crypto.randomUUID(),
                 name: name,
-                folders: [],
-                files: []
-            };
+                parentId: parentId
+            });
 
-            currentFolder().folders.push(newFolder);
-
-            renderFiles();
+            await renderFiles();
         }
 
-        // Open a folder
-        function openFolder(folder) {
-            folderHistory.push(folder);
-            renderFiles();
+        async function openFolder(folder) {
+            folderHistory.push({ id: folder.id, name: folder.name });
+            await renderFiles();
         }
 
-        // Go back to the previous folder
-        function goBack() {
+        async function goBack() {
             if (folderHistory.length > 1) {
                 folderHistory.pop();
-                renderFiles();
+                await renderFiles();
             }
         }
 
-        // Import files from your device
-        function importFiles(event) {
-            let selectedFiles = Array.from(event.target.files);
+        async function importFiles(event) {
+            const selectedFiles = Array.from(event.target.files);
+            const parentId = currentFolder().id;
 
-            selectedFiles.forEach(file => {
-                currentFolder().files.push(file);
-            });
+            for (const file of selectedFiles) {
+                await putInStore("files", {
+                    id: crypto.randomUUID(),
+                    name: file.name,
+                    parentId: parentId,
+                    blob: file
+                });
+            }
 
             event.target.value = "";
-
-            renderFiles();
+            await renderFiles();
         }
 
-        // Display folders and files on the page
-        function renderFiles() {
-            let folderArea = document.getElementById("folders");
-            let fileArea = document.getElementById("files");
+        function downloadFile(fileRecord) {
+            const url = URL.createObjectURL(fileRecord.blob);
+            const link = document.createElement("a");
+            link.href = url;
+            link.download = fileRecord.name;
+            link.click();
+            setTimeout(() => URL.revokeObjectURL(url), 1000);
+        }
 
+        async function deleteItem(storeName, id) {
+            if (!confirm("Delete this item?")) return;
+            await deleteFromStore(storeName, id);
+            await renderFiles();
+        }
+
+        async function renderFiles() {
+            const folderArea = document.getElementById("folders");
+            const fileArea = document.getElementById("files");
             folderArea.innerHTML = "";
             fileArea.innerHTML = "";
 
-            // Display current location
-            let path = folderHistory.map(folder => folder.name).join(" / ");
-
+            const path = folderHistory.map(f => f.name).join(" / ");
             document.getElementById("currentPath").textContent = path;
 
-            // Display folders
-            currentFolder().folders.forEach(folder => {
-                let button = document.createElement("button");
+            const parentId = currentFolder().id;
+            const allFolders = await getAllFromStore("folders");
+            const allFiles = await getAllFromStore("files");
 
-                button.textContent = "📁 " + folder.name;
+            const subFolders = allFolders.filter(f => f.parentId === parentId);
+            const folderFiles = allFiles.filter(f => f.parentId === parentId);
 
-                button.onclick = function() {
-                    openFolder(folder);
-                };
+            subFolders.forEach(folder => {
+                const wrapper = document.createElement("p");
 
-                folderArea.appendChild(button);
-                folderArea.appendChild(document.createElement("br"));
-                folderArea.appendChild(document.createElement("br"));
+                const openBtn = document.createElement("button");
+                openBtn.textContent = "📁 " + folder.name;
+                openBtn.onclick = () => openFolder(folder);
+
+                const delBtn = document.createElement("button");
+                delBtn.textContent = "🗑️";
+                delBtn.onclick = () => deleteItem("folders", folder.id);
+
+                wrapper.appendChild(openBtn);
+                wrapper.appendChild(document.createTextNode(" "));
+                wrapper.appendChild(delBtn);
+                folderArea.appendChild(wrapper);
             });
 
-            // Display files
-            currentFolder().files.forEach(file => {
-                let paragraph = document.createElement("p");
+            folderFiles.forEach(file => {
+                const wrapper = document.createElement("p");
 
-                paragraph.textContent = "📄 " + file.name;
+                const link = document.createElement("a");
+                link.href = "#";
+                link.textContent = "📄 " + file.name;
+                link.onclick = (e) => {
+                    e.preventDefault();
+                    downloadFile(file);
+                };
 
-                fileArea.appendChild(paragraph);
+                const delBtn = document.createElement("button");
+                delBtn.textContent = "🗑️";
+                delBtn.onclick = () => deleteItem("files", file.id);
+
+                wrapper.appendChild(link);
+                wrapper.appendChild(document.createTextNode(" "));
+                wrapper.appendChild(delBtn);
+                fileArea.appendChild(wrapper);
             });
         }
 
-        // Show the starting folder
-        renderFiles();
-
+        // Initialize on load
+        (async () => {
+            db = await openDB();
+            initLockScreen();
+        })();
     </script>
 
 </body>
 </html>
-
