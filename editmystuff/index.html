@@ -1,0 +1,336 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+    <meta charset="UTF-8">
+    <title>editmystuff.</title>
+</head>
+<body>
+
+    <img src="placeholder.png" alt="Logo" width="100">
+
+    <center>
+        <h1>editmystuff.</h1>
+        <p>your clips. your edits. your privacy. (100% edited locally in your browser)</p>
+        <hr>
+
+        <h2>select a video</h2>
+        <p>Supports MP4, WEBM, MOV, and other browser-playable video formats</p>
+
+        <input type="file" id="videoInput" accept="video/*" onchange="handleVideoSelect(event)">
+        <br><br>
+
+        <!-- Hidden source video used for rendering -->
+        <video id="sourceVideo" style="display: none;" playsinline></video>
+
+        <!-- Editor Workspace (Hidden until a video is loaded) -->
+        <div id="editorSection" style="display: none;">
+            <p id="videoInfo"></p>
+
+            <!-- Live Preview Canvas -->
+            <canvas id="previewCanvas" width="640" height="360"></canvas>
+            <br><br>
+
+            <!-- Playback Controls -->
+            <button id="playPauseBtn" onclick="togglePlay()">▶ Play</button>
+            <button onclick="restartPreview()">⏮ Restart</button>
+            <span id="timeDisplay">0.0s / 0.0s</span>
+            <br><br>
+
+            <!-- Trim Controls -->
+            <fieldset style="display: inline-block;">
+                <legend><strong>Trim Clip</strong></legend>
+                <label for="trimStart">Start (sec):</label>
+                <input type="number" id="trimStart" value="0" min="0" step="0.1" onchange="updateTrimBounds()">
+                &nbsp;&nbsp;
+                <label for="trimEnd">End (sec):</label>
+                <input type="number" id="trimEnd" value="0" min="0" step="0.1" onchange="updateTrimBounds()">
+            </fieldset>
+            <br><br>
+
+            <!-- Adjustments & Speed -->
+            <fieldset style="display: inline-block;">
+                <legend><strong>Adjustments &amp; Speed</strong></legend>
+
+                <label for="speedSelect">Playback Speed:</label>
+                <select id="speedSelect" onchange="updatePlaybackSettings()">
+                    <option value="0.5">0.5x (Slow)</option>
+                    <option value="1" selected>1.0x (Normal)</option>
+                    <option value="1.5">1.5x (Fast)</option>
+                    <option value="2">2.0x (Double)</option>
+                </select>
+                <br><br>
+
+                <label for="brightnessRange">Brightness: <span id="brightnessVal">100</span>%</label>
+                <input type="range" id="brightnessRange" min="20" max="200" value="100" oninput="updateFilters()">
+                <br>
+
+                <label for="contrastRange">Contrast: <span id="contrastVal">100</span>%</label>
+                <input type="range" id="contrastRange" min="20" max="200" value="100" oninput="updateFilters()">
+                <br>
+
+                <label for="grayscaleCheck">
+                    <input type="checkbox" id="grayscaleCheck" onchange="updateFilters()"> Black &amp; White
+                </label>
+                &nbsp;&nbsp;
+                <label for="muteCheck">
+                    <input type="checkbox" id="muteCheck" onchange="updatePlaybackSettings()"> Mute Audio
+                </label>
+                <br><br>
+
+                <button type="button" onclick="resetAdjustments()">Reset Adjustments</button>
+            </fieldset>
+            <br><br>
+
+            <!-- Text Overlay -->
+            <fieldset style="display: inline-block;">
+                <legend><strong>Text Overlay</strong></legend>
+                <input type="text" id="overlayText" placeholder="Optional caption text..." oninput="drawCurrentFrame()">
+                <select id="overlayPos" onchange="drawCurrentFrame()">
+                    <option value="bottom">Bottom Center</option>
+                    <option value="top">Top Center</option>
+                    <option value="center">Middle</option>
+                </select>
+            </fieldset>
+            <br><br>
+
+            <!-- Export -->
+            <button id="exportBtn" onclick="exportVideo()">Render &amp; Download Video (.webm)</button>
+            <p id="statusMessage"></p>
+        </div>
+    </center>
+
+    <script>
+        const video = document.getElementById("sourceVideo");
+        const canvas = document.getElementById("previewCanvas");
+        const ctx = canvas.getContext("2d");
+
+        let currentFileName = "edited_video";
+        let animationFrameId = null;
+        let isExporting = false;
+
+        // Audio routing for recording with sound
+        let audioCtx = null;
+        let audioSource = null;
+        let audioDestination = null;
+
+        function handleVideoSelect(event) {
+            const file = event.target.files[0];
+            if (!file) return;
+
+            currentFileName = file.name.replace(/\.[^/.]+$/, "");
+            const url = URL.createObjectURL(file);
+
+            video.src = url;
+            video.load();
+
+            video.onloadedmetadata = () => {
+                // Scale canvas to match video aspect ratio (max width 640)
+                const maxWidth = 640;
+                const scale = video.videoWidth > maxWidth ? maxWidth / video.videoWidth : 1;
+                canvas.width = Math.round(video.videoWidth * scale);
+                canvas.height = Math.round(video.videoHeight * scale);
+
+                const duration = video.duration.toFixed(1);
+                const sizeMB = (file.size / (1024 * 1024)).toFixed(2);
+                document.getElementById("videoInfo").textContent =
+                    `Loaded: ${file.name} (${video.videoWidth}x${video.videoHeight}, ${duration}s, ${sizeMB} MB)`;
+
+                document.getElementById("trimStart").value = 0;
+                document.getElementById("trimStart").max = duration;
+                document.getElementById("trimEnd").value = duration;
+                document.getElementById("trimEnd").max = duration;
+
+                document.getElementById("editorSection").style.display = "block";
+                document.getElementById("statusMessage").textContent = "";
+
+                video.currentTime = 0;
+                updateTimeDisplay();
+            };
+
+            video.onseeked = () => {
+                drawCurrentFrame();
+                updateTimeDisplay();
+            };
+        }
+
+        function updateTrimBounds() {
+            let start = parseFloat(document.getElementById("trimStart").value) || 0;
+            let end = parseFloat(document.getElementById("trimEnd").value) || video.duration;
+
+            if (start < 0) start = 0;
+            if (end > video.duration) end = video.duration;
+            if (start >= end) start = Math.max(0, end - 0.1);
+
+            document.getElementById("trimStart").value = start.toFixed(1);
+            document.getElementById("trimEnd").value = end.toFixed(1);
+
+            if (video.currentTime < start || video.currentTime > end) {
+                video.currentTime = start;
+            }
+            updateTimeDisplay();
+        }
+
+        function updateFilters() {
+            const b = document.getElementById("brightnessRange").value;
+            const c = document.getElementById("contrastRange").value;
+            document.getElementById("brightnessVal").textContent = b;
+            document.getElementById("contrastVal").textContent = c;
+            drawCurrentFrame();
+        }
+
+        function updatePlaybackSettings() {
+            video.playbackRate = parseFloat(document.getElementById("speedSelect").value);
+            video.muted = document.getElementById("muteCheck").checked;
+        }
+
+        function resetAdjustments() {
+            document.getElementById("speedSelect").value = "1";
+            document.getElementById("brightnessRange").value = 100;
+            document.getElementById("contrastRange").value = 100;
+            document.getElementById("grayscaleCheck").checked = false;
+            document.getElementById("muteCheck").checked = false;
+            document.getElementById("overlayText").value = "";
+            updatePlaybackSettings();
+            updateFilters();
+        }
+
+        function getFilterString() {
+            const b = document.getElementById("brightnessRange").value;
+            const c = document.getElementById("contrastRange").value;
+            const gray = document.getElementById("grayscaleCheck").checked ? 100 : 0;
+            return `brightness(${b}%) contrast(${c}%) grayscale(${gray}%)`;
+        }
+
+        function drawCurrentFrame() {
+            ctx.save();
+            ctx.filter = getFilterString();
+            ctx.drawImage(video, 0, 0, canvas.width, canvas.height);
+            ctx.restore();
+
+            // Draw optional text overlay
+            const text = document.getElementById("overlayText").value.trim();
+            if (text) {
+                const pos = document.getElementById("overlayPos").value;
+                const fontSize = Math.max(18, Math.round(canvas.height * 0.07));
+                ctx.font = `bold ${fontSize}px sans-serif`;
+                ctx.textAlign = "center";
+
+                let y = canvas.height - fontSize;
+                if (pos === "top") y = fontSize * 1.5;
+                if (pos === "center") y = canvas.height / 2;
+
+                ctx.lineWidth = 4;
+                ctx.strokeStyle = "black";
+                ctx.strokeText(text, canvas.width / 2, y);
+
+                ctx.fillStyle = "white";
+                ctx.fillText(text, canvas.width / 2, y);
+            }
+        }
+
+        function renderLoop() {
+            const trimEnd = parseFloat(document.getElementById("trimEnd").value) || video.duration;
+            const trimStart = parseFloat(document.getElementById("trimStart").value) || 0;
+
+            if (video.currentTime >= trimEnd || video.ended) {
+                video.pause();
+                document.getElementById("playPauseBtn").textContent = "▶ Play";
+                if (!isExporting) {
+                    video.currentTime = trimStart;
+                }
+                return;
+            }
+
+            drawCurrentFrame();
+            updateTimeDisplay();
+            animationFrameId = requestAnimationFrame(renderLoop);
+        }
+
+        function togglePlay() {
+            if (isExporting) return;
+            const trimStart = parseFloat(document.getElementById("trimStart").value) || 0;
+            const trimEnd = parseFloat(document.getElementById("trimEnd").value) || video.duration;
+
+            if (video.paused) {
+                if (video.currentTime < trimStart || video.currentTime >= trimEnd) {
+                    video.currentTime = trimStart;
+                }
+                updatePlaybackSettings();
+                video.play();
+                document.getElementById("playPauseBtn").textContent = "⏸ Pause";
+                renderLoop();
+            } else {
+                video.pause();
+                cancelAnimationFrame(animationFrameId);
+                document.getElementById("playPauseBtn").textContent = "▶ Play";
+            }
+        }
+
+        function restartPreview() {
+            if (isExporting) return;
+            const trimStart = parseFloat(document.getElementById("trimStart").value) || 0;
+            video.currentTime = trimStart;
+        }
+
+        function updateTimeDisplay() {
+            const cur = video.currentTime.toFixed(1);
+            const tot = (video.duration || 0).toFixed(1);
+            document.getElementById("timeDisplay").textContent = `${cur}s / ${tot}s`;
+        }
+
+        // --- Real-Time Canvas & Audio Export ---
+        function exportVideo() {
+            if (isExporting) return;
+
+            const status = document.getElementById("statusMessage");
+            const exportBtn = document.getElementById("exportBtn");
+            const trimStart = parseFloat(document.getElementById("trimStart").value) || 0;
+            const trimEnd = parseFloat(document.getElementById("trimEnd").value) || video.duration;
+            const isMuted = document.getElementById("muteCheck").checked;
+
+            isExporting = true;
+            exportBtn.disabled = true;
+            video.pause();
+            cancelAnimationFrame(animationFrameId);
+
+            status.textContent = "Rendering video in real time... please keep this tab open.";
+
+            // Capture 30fps video stream from the canvas
+            const canvasStream = canvas.captureStream(30);
+            const combinedTracks = [...canvasStream.getVideoTracks()];
+
+            // Route audio through Web Audio API if not muted
+            if (!isMuted) {
+                try {
+                    if (!audioCtx) {
+                        audioCtx = new (window.AudioContext || window.webkitAudioContext)();
+                        audioSource = audioCtx.createMediaElementSource(video);
+                        audioDestination = audioCtx.createMediaStreamDestination();
+                        audioSource.connect(audioDestination);
+                        audioSource.connect(audioCtx.destination);
+                    }
+                    if (audioCtx.state === "suspended") {
+                        audioCtx.resume();
+                    }
+                    combinedTracks.push(...audioDestination.stream.getAudioTracks());
+                } catch (err) {
+                    console.warn("Audio capture unavailable, exporting video track only:", err);
+                }
+            }
+
+            const finalStream = new MediaStream(combinedTracks);
+            const mimeType = MediaRecorder.isTypeSupported("video/webm;codecs=vp9")
+                ? "video/webm;codecs=vp9"
+                : "video/webm";
+
+            const recorder = new MediaRecorder(finalStream, { mimeType });
+            const chunks = [];
+
+            recorder.ondataavailable = (e) => {
+                if (e.data && e.data.size > 0) chunks.push(e.data);
+            };
+
+            recorder.onstop = () => {
+                const blob = new Blob(chunks, { type: "video/webm" });
+                const url = URL.createObjectURL(blob);
+                const
