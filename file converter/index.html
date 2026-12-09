@@ -1,0 +1,211 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+    <meta charset="UTF-8">
+    <title>convertmystuff.</title>
+</head>
+<body>
+
+    <img src="placeholder.png" alt="Logo" width="100">
+
+    <center>
+        <h1>convertmystuff.</h1>
+        <p>your files. your format. your privacy. (100% converted locally in your browser)</p>
+        <hr>
+
+        <h2>select a file</h2>
+        <p>Supports Images (PNG, JPG, WEBP) and Text/Data (TXT, JSON, CSV, HTML, MD)</p>
+
+        <input type="file" id="fileInput" onchange="handleFileSelect(event)">
+        <br><br>
+
+        <!-- Conversion Controls (Hidden until a file is chosen) -->
+        <div id="converterControls" style="display: none;">
+            <p id="fileInfo"></p>
+
+            <label for="formatSelect"><strong>Convert to:</strong></label>
+            <select id="formatSelect" onchange="toggleQualityOption()"></select>
+            <br><br>
+
+            <div id="qualityRow" style="display: none;">
+                <label for="qualityRange">Image Quality: <span id="qualityVal">90</span>%</label><br>
+                <input type="range" id="qualityRange" min="10" max="100" value="90" oninput="document.getElementById('qualityVal').textContent = this.value">
+                <br><br>
+            </div>
+
+            <button onclick="convertFile()">Convert &amp; Download</button>
+        </div>
+
+        <p id="statusMessage"></p>
+    </center>
+
+    <script>
+        let currentFile = null;
+        let fileCategory = null; // "image" or "text"
+
+        const imageFormats = [
+            { label: "PNG (.png)", ext: "png", mime: "image/png" },
+            { label: "JPEG (.jpg)", ext: "jpg", mime: "image/jpeg" },
+            { label: "WEBP (.webp)", ext: "webp", mime: "image/webp" }
+        ];
+
+        const textFormats = [
+            { label: "Plain Text (.txt)", ext: "txt", mime: "text/plain" },
+            { label: "JSON (.json)", ext: "json", mime: "application/json" },
+            { label: "CSV (.csv)", ext: "csv", mime: "text/csv" },
+            { label: "HTML Document (.html)", ext: "html", mime: "text/html" },
+            { label: "Markdown (.md)", ext: "md", mime: "text/markdown" }
+        ];
+
+        function handleFileSelect(event) {
+            const file = event.target.files[0];
+            const controls = document.getElementById("converterControls");
+            const status = document.getElementById("statusMessage");
+            const select = document.getElementById("formatSelect");
+
+            status.textContent = "";
+            select.innerHTML = "";
+
+            if (!file) {
+                controls.style.display = "none";
+                return;
+            }
+
+            currentFile = file;
+            const sizeKB = (file.size / 1024).toFixed(1);
+            document.getElementById("fileInfo").textContent = `Selected: ${file.name} (${sizeKB} KB)`;
+
+            if (file.type.startsWith("image/")) {
+                fileCategory = "image";
+                imageFormats.forEach(fmt => {
+                    const opt = document.createElement("option");
+                    opt.value = fmt.ext;
+                    opt.textContent = fmt.label;
+                    select.appendChild(opt);
+                });
+            } else {
+                fileCategory = "text";
+                textFormats.forEach(fmt => {
+                    const opt = document.createElement("option");
+                    opt.value = fmt.ext;
+                    opt.textContent = fmt.label;
+                    select.appendChild(opt);
+                });
+            }
+
+            controls.style.display = "block";
+            toggleQualityOption();
+        }
+
+        function toggleQualityOption() {
+            const targetExt = document.getElementById("formatSelect").value;
+            const qualityRow = document.getElementById("qualityRow");
+
+            if (fileCategory === "image" && (targetExt === "jpg" || targetExt === "webp")) {
+                qualityRow.style.display = "block";
+            } else {
+                qualityRow.style.display = "none";
+            }
+        }
+
+        function convertFile() {
+            if (!currentFile) return;
+            const targetExt = document.getElementById("formatSelect").value;
+            const baseName = currentFile.name.replace(/\.[^/.]+$/, "");
+            const newFileName = `${baseName}.${targetExt}`;
+
+            if (fileCategory === "image") {
+                convertImage(currentFile, targetExt, newFileName);
+            } else {
+                convertText(currentFile, targetExt, newFileName);
+            }
+        }
+
+        // --- Image Conversion via HTML5 Canvas ---
+        function convertImage(file, targetExt, newFileName) {
+            const status = document.getElementById("statusMessage");
+            const formatObj = imageFormats.find(f => f.ext === targetExt);
+            const quality = parseInt(document.getElementById("qualityRange").value, 10) / 100;
+
+            const reader = new FileReader();
+            reader.onload = function(e) {
+                const img = new Image();
+                img.onload = function() {
+                    const canvas = document.createElement("canvas");
+                    canvas.width = img.width;
+                    canvas.height = img.height;
+
+                    const ctx = canvas.getContext("2d");
+
+                    // Fill white background if converting transparent PNG/WEBP to JPG
+                    if (targetExt === "jpg") {
+                        ctx.fillStyle = "#FFFFFF";
+                        ctx.fillRect(0, 0, canvas.width, canvas.height);
+                    }
+
+                    ctx.drawImage(img, 0, 0);
+
+                    canvas.toBlob((blob) => {
+                        triggerDownload(blob, newFileName);
+                        status.textContent = `Converted and downloaded as ${newFileName}!`;
+                    }, formatObj.mime, quality);
+                };
+                img.onerror = () => {
+                    status.textContent = "Error: Could not decode image file.";
+                };
+                img.src = e.target.result;
+            };
+            reader.readAsDataURL(file);
+        }
+
+        // --- Text / Data Conversion ---
+        function convertText(file, targetExt, newFileName) {
+            const status = document.getElementById("statusMessage");
+            const formatObj = textFormats.find(f => f.ext === targetExt);
+            const reader = new FileReader();
+
+            reader.onload = function(e) {
+                let content = e.target.result;
+
+                // Smart formatting helpers
+                if (targetExt === "json") {
+                    try {
+                        // Pretty-print if already valid JSON, otherwise wrap lines into a JSON array
+                        const parsed = JSON.parse(content);
+                        content = JSON.stringify(parsed, null, 2);
+                    } catch {
+                        const lines = content.split(/\r?\n/).filter(line => line.trim() !== "");
+                        content = JSON.stringify({ lines: lines }, null, 2);
+                    }
+                } else if (targetExt === "html") {
+                    const escaped = content
+                        .replace(/&/g, "&amp;")
+                        .replace(/</g, "&lt;")
+                        .replace(/>/g, "&gt;");
+                    content = `<!DOCTYPE html>\n<html>\n<head><meta charset="UTF-8"><title>${newFileName}</title></head>\n<body>\n<pre>${escaped}</pre>\n</body>\n</html>`;
+                }
+
+                const blob = new Blob([content], { type: formatObj.mime });
+                triggerDownload(blob, newFileName);
+                status.textContent = `Converted and downloaded as ${newFileName}!`;
+            };
+
+            reader.onerror = () => {
+                status.textContent = "Error: Could not read file as text.";
+            };
+
+            reader.readAsText(file);
+        }
+
+        function triggerDownload(blob, filename) {
+            const url = URL.createObjectURL(blob);
+            const a = document.createElement("a");
+            a.href = url;
+            a.download = filename;
+            a.click();
+            setTimeout(() => URL.revokeObjectURL(url), 1000);
+        }
+    </script>
+
+</body>
+</html>
